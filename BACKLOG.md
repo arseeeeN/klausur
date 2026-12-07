@@ -45,14 +45,38 @@ test "the answer streams" {
 - `r.events` for `text/event-stream`, `r.chunks` or `r.lines` for anything else (NDJSON, plain
   chunked output). Each item carries `at`, the time since the request was sent, so the time to
   the first byte or event can be checked.
-- `timeout` covers the whole stream, and every read has its own deadline; nothing blocks forever.
-- The connection closes when the handle goes out of scope, at the latest with the case's undo
-  scope. A read on a closed stream returns what's left, then `()`.
+- `timeout` covers the time until the headers are in, and every read has its own deadline
+  (`within:`); nothing blocks forever. It can't cover the whole stream: some streams never end
+  (a change feed that stays open while the session is valid), and such a request would then fail
+  by definition, losing the events that did arrive.
+- `r.close()` ends the stream; the connection also closes when the handle goes out of scope, at
+  the latest with the case's undo scope. A read on a closed stream returns what's left, then `()`.
 - The report shows the events with their timestamps, like the response body now.
 - Options in parentheses, like `poll(...)`: `stream(reconnect: true)` for `EventSource`
   behaviour (reconnecting with `Last-Event-ID`) if a test ever needs it, and maybe
   `stream(first_within: "5s")` for the most common check, that the first event comes quickly.
 - `WS` (SPEC §4.6) builds on the same stream type for what it receives.
+
+The other typical test: a change feed that never ends. Open it, change something with another
+request, expect the matching event:
+
+```
+@events(token) stream {
+    connection {
+        GET {{base}}/api/events
+        Authorization: Bearer {{token}}
+    }
+    expect status == 200
+}
+
+test "saving a page announces the change" {
+    let feed = events(ctx.token)
+    savePage(ctx.token, "/x", "new text")
+    let e = feed.events.wait_for(|e| e.event == "changed", within: "5s")
+    expect e.data.path == "/x"
+    feed.close()
+}
+```
 
 **Why a modifier:**
 - *Not an `SSE` verb.* The verb in `connection` picks the protocol, and SSE is HTTP: an `SSE`
@@ -70,6 +94,35 @@ test "the answer streams" {
 - *On the request*, like `timeout`, `poll` and `cookies`: the request says what kind of exchange
   it is, which matches practice (`@chat` and `@chatStream` are two endpoints anyway), and the
   language server can tell from the definition that `r.events` is a stream.
+
+## `poll` as a built-in, for any call
+
+`poll` is a modifier on request declarations only. Waiting for a background change on a request
+that otherwise doesn't poll means declaring a second block with the same connection. A built-in
+covers that, and anything else that settles over time (a browser read, a file, a helper):
+
+```
+let r = poll(|| page(site, "/news"), until: |r| r.status == 200, within: "5s")
+poll(|| file_exists("out/report.pdf"), until: |done| done, every: "200ms", within: "10s")
+```
+
+- Same options and reports as the modifier: `until`/`within`/`every`/`stable_for`, and
+  `while`/`for`. Returns the last value; a call that throws counts as "not yet" for `until`,
+  as for requests that get no response.
+- A function, not call-site syntax (`page(url, path) poll(…)`): no grammar change, and it works
+  for any expression, not only requests.
+- Writing the modifier at a call gives "Expecting ';' to terminate this statement"; it should
+  say that `poll` goes on the declaration, and point at the built-in.
+
+## Browser: rich-text editors
+
+Testing a contenteditable editor (ProseMirror, TipTap) needs two things klausur can't do
+directly: selecting part of a text (a DOM `Range`, after waiting for the editor to restore its
+own selection on focus) and pasting HTML (a `paste` event carrying a `DataTransfer`). Playwright
+has neither as such: `selectText()` selects everything, and pasting goes through the real
+clipboard (`navigator.clipboard.write` with permissions, then `ControlOrMeta+v`). With
+`locator.evaluate` both are short helpers, so wait until more than one suite needs them before
+adding `select_text(substring)` or a clipboard API.
 
 ## Browser end-to-end tests
 
