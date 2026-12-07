@@ -116,7 +116,8 @@ An undo succeeds on 2xx, 404 or 410 unless it has its own `expect`. So a test ma
 it created (to test deletion) and the registered undo still succeeds afterwards. Transient failures (connection
 errors, 429, 5xx) are retried 3 times.
 
-**Request modifiers** (between parameters and `{`, evaluated per call):
+**Request modifiers** (between parameters and `{`, evaluated per call; only on the declaration,
+not at a call: to poll a request that doesn't, declare a second one with `poll`):
 - `timeout("90s")`: per-request timeout (default 30 s, or `--timeout`).
 - `poll(until: body.state == "done", every: "1s", within: "60s")`: repeat until the condition
   holds (`until` sees the response like `expect`; can be a closure `|r| r.status == 200`). No

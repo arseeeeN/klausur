@@ -248,7 +248,7 @@ pub fn load(paths: &[PathBuf], opts: LoadOptions) -> Result<Program, LoadError> 
             engine.register_global_module(ast.shared_lib().clone());
         }
         Err(e) => {
-            let diag = parse_diag(&e, lib.map_position(e.1));
+            let diag = parse_diag(&e, &shared.sources, lib.map_position(e.1));
             return Err(LoadError {
                 sources: take_sources(shared),
                 diags: vec![diag],
@@ -589,7 +589,8 @@ impl Compiler<'_> {
                 Some(id)
             }
             Err(e) => {
-                self.diags.push(parse_diag(&e, code.map_position(e.1)));
+                self.diags
+                    .push(parse_diag(&e, &self.shared.sources, code.map_position(e.1)));
                 None
             }
         }
@@ -1203,7 +1204,7 @@ impl Compiler<'_> {
 }
 
 /// A Rhai parse error as a diagnostic, with help where the message alone isn't enough.
-fn parse_diag(e: &rhai::ParseError, span: Option<Span>) -> Diag {
+fn parse_diag(e: &rhai::ParseError, sources: &crate::source::Sources, span: Option<Span>) -> Diag {
     let mut message = e.0.to_string();
     if message.contains("'null'") || message.contains("'nil'") {
         message.push_str(" (use `()` or `null` only as a value)");
@@ -1212,6 +1213,19 @@ fn parse_diag(e: &rhai::ParseError, span: Option<Span>) -> Diag {
         Some(s) => Diag::at(s, message),
         None => Diag::new(message),
     };
+    // `page(url) poll(until: …)`: request modifiers written at a call.
+    if let rhai::ParseErrorType::MissingToken(..) = &*e.0 {
+        let next = span.map_or("", |s| &sources.get(s.file).text[s.start..]);
+        for modifier in ["poll", "timeout"] {
+            let rest = next.strip_prefix(modifier).map(str::trim_start);
+            if rest.is_some_and(|r| r.starts_with('(')) {
+                d = d.help(format!(
+                    "`{modifier}(…)` goes on a request's declaration, between its parameters and \
+                     `{{`: `@name(params) {modifier}(…) {{ … }}`, not at the call"
+                ));
+            }
+        }
+    }
     if let rhai::ParseErrorType::Reserved(word) = &*e.0 {
         let instead = match word.as_str() {
             "call" => "`invocation`, or say what is called: `macro_call`",

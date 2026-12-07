@@ -111,8 +111,8 @@ poll(|| file_exists("out/report.pdf"), until: |done| done, every: "200ms", withi
   as for requests that get no response.
 - A function, not call-site syntax (`page(url, path) poll(…)`): no grammar change, and it works
   for any expression, not only requests.
-- Writing the modifier at a call gives "Expecting ';' to terminate this statement"; it should
-  say that `poll` goes on the declaration, and point at the built-in.
+- Writing the modifier at a call says that `poll` goes on the declaration; once the built-in
+  exists, that help should point at it too (`parse_diag` in `src/load.rs`).
 
 ## Browser: rich-text editors
 

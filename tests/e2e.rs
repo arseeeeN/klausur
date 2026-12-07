@@ -1122,6 +1122,25 @@ fn load_errors_exit_2() {
 }
 
 #[test]
+fn request_modifiers_at_a_call_explain_where_they_go() {
+    let server = start();
+    let p = Project::new("modifier-at-call");
+    p.file(
+        "m.test.kl",
+        "@page(path) {\n    connection { GET {{base}}/echo{{url_path(path)}} }\n}\n\n\
+         test \"t\" {\n    page(\"/x\") poll(until: status == 200, within: \"5s\")\n}\n",
+    );
+    let out = p.run(&server, &["test"]);
+    assert_eq!(out.code, 2, "{}", out.all());
+    assert!(
+        out.stderr
+            .contains("`poll(…)` goes on a request's declaration"),
+        "{}",
+        out.all()
+    );
+}
+
+#[test]
 fn queries_and_value_helpers() {
     let server = start();
     let p = project(
