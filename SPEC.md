@@ -182,9 +182,15 @@ The HTTP method can be a variable, written as one interpolation in place of the 
 - In the URL, an interpolation at the very start is inserted verbatim, so `{{base}}/users`
   works. Every later interpolation is percent-encoded as a URL component: everything except
   `A–Z a–z 0–9 - . _ ~`.
+- **In the query string, a `name=value` pair with a null interpolation is left out**, like a
+  header: `?parent={{parent}}&limit={{limit}}` with `parent = ()` sends `?limit=10`, and `?`
+  goes too when no pair is left. An empty string is still sent (`parent=`). In the path a null
+  is an error, since an empty segment would quietly ask for another resource.
 - `raw(x)` inserts `x` verbatim everywhere: no URL encoding, and raw JSON in JSON bodies.
 - `url_path(x)` inserts a path into a URL: each segment percent-encoded, the slashes kept, so
-  `{{base}}/.rest/nodes/v1/website{{url_path(page)}}` works for `page = "/my site/news"`.
+  `{{base}}/.rest/nodes/v1/website{{url_path(page)}}` works for `page = "/my site/news"`. A `?`
+  in it is encoded too (`/x?a=1` → `/x%3Fa%3D1`): the query goes separately, as its own
+  `?a={{a}}` in the URL.
 - `url_encode(x)` returns `x` percent-encoded as one component, for text built by hand (a query
   string in a variable, a raw body). Interpolations in URLs are encoded already, so
   `{{url_encode(x)}}` there encodes twice.
@@ -1031,7 +1037,6 @@ is `page.locator(sel).click()`.
 | `navigate(url)` | Load another URL in the same page. When only the `#fragment` changes, it returns right away: the document stays, and no load follows. `wait_until: "load"` skips waiting for the network (§14.1) |
 | `reload()` | Reload the page and wait as `navigate` does; takes `wait_until:` too |
 | `url`, `title`, `html()` | The page's URL, title and HTML; `html_select(page.html(), sel)` works |
-| `evaluate(js)` | Run JavaScript in the page and return its result (promises are awaited) |
 | `console()` | Console errors and warnings, uncaught exceptions and dialogs so far |
 | `requests()`, `requests(glob)` | What the page requested so far: `#{method, url, headers, body, status, error}` (header names in lowercase) |
 | `route(glob, response)` | Answer matching requests (see below); also on `browser()`, for all its pages |

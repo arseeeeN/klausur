@@ -66,7 +66,11 @@ interpolated as the whole first word: `{{method}} {{base}}/x`. Redirects aren't 
   percent-encoded as one URL component, so a `/` becomes `%2F`. For a value that is itself a
   path, use `url_path(x)` (0.3+): segments encoded, slashes kept,
   `{{base}}/nodes{{url_path("/my site/news")}}` → `/nodes/my%20site/news`. `raw(x)` inserts
-  verbatim (on 0.2, `raw` is the way to keep slashes).
+  verbatim (on 0.2, `raw` is the way to keep slashes). `url_path` encodes a `?` too, so the
+  query goes separately: `{{url_path(path)}}?a={{a}}`, not `url_path("/x?a=1")`.
+- Query string (0.9+): **a `name={{x}}` pair whose value is null is left out**, so optional
+  filters need no helper: `?parent={{parent}}&limit={{limit}}` with `parent = ()` sends
+  `?limit=…`. A null in the path is an error. (Before 0.9, a null was sent empty: `parent=`.)
 - Headers: as text. **A header whose interpolation is null isn't sent**, so `jwt = ()` means
   "no Authorization header".
 - JSON body: as JSON (`{{name}}` → `"alice"`, `{{tags}}` → `["a"]`, maps → objects). Inside a JSON

@@ -1813,6 +1813,48 @@ test "expected failures stay out of the report" {
     assert!(!ignored.contains("api/data"), "{ignored}");
 }
 
+/// Optional filters: a query pair whose value is null is left out, like a header.
+#[test]
+fn null_query_parameters_are_left_out() {
+    let server = start();
+    let p = project(
+        "null-query",
+        r##"
+@list(parent = (), limit = (), tag = ()) {
+    connection { GET {{base}}/echo/items?parent={{parent}}&limit={{limit}}&fixed=1&tag={{tag}}#top }
+}
+@only(parent = ()) {
+    connection { GET {{base}}/echo/items?parent={{parent}} }
+}
+@item(id) {
+    connection { GET {{base}}/echo/items/{{id}} }
+}
+
+test "null pairs are left out" {
+    let sent = |r| r.request.url.sub_string(r.request.url.index_of("/echo"))
+    expect sent.call(list()) == "/echo/items?fixed=1#top"
+    expect sent.call(list(limit: 10, tag: "a b")) == "/echo/items?limit=10&fixed=1&tag=a%20b#top"
+    expect sent.call(list(parent: "")) == "/echo/items?parent=&fixed=1#top"
+    expect sent.call(only()) == "/echo/items"
+    expect sent.call(only(parent: "p")) == "/echo/items?parent=p"
+}
+
+test "a null in the path fails" {
+    item(())
+}
+"##,
+    );
+    let out = p.run(&server, &["test"]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    for line in [
+        "✓ null pairs are left out",
+        "✗ a null in the path fails",
+        "this is null in the URL's path",
+    ] {
+        assert!(out.stdout.contains(line), "missing {line:?}\n{}", out.all());
+    }
+}
+
 #[test]
 fn helpers_from_the_magnolia_suite() {
     let server = start();

@@ -764,6 +764,108 @@ fn render_with(
     Ok(out)
 }
 
+/// Render a URL. In the query string, a `name=value` pair with a null interpolation is left
+/// out, as headers are: `?parent={{parent}}&limit=10` with `parent = ()` sends `?limit=10`.
+/// In the path a null is an error, since an empty segment silently changes the resource.
+fn render_url(
+    shared: &Rc<Shared>,
+    engine: &Engine,
+    t: &TemplateRt,
+    scope: &mut Scope,
+) -> R<String> {
+    #[derive(PartialEq)]
+    enum At {
+        Path,
+        Query,
+        Fragment,
+    }
+    struct Url {
+        out: String,
+        at: At,
+        pair: String,
+        pair_null: bool,
+    }
+    impl Url {
+        fn flush(&mut self) {
+            let pair = std::mem::take(&mut self.pair);
+            if !std::mem::take(&mut self.pair_null) && !pair.is_empty() {
+                if !self.out.ends_with('?') {
+                    self.out.push('&');
+                }
+                self.out.push_str(&pair);
+            }
+        }
+        /// Text that may hold `?`, `&` and `#` with their URL meaning.
+        fn structural(&mut self, text: &str) {
+            for c in text.chars() {
+                match (&self.at, c) {
+                    (At::Path, '?') => {
+                        self.out.push('?');
+                        self.at = At::Query;
+                    }
+                    (At::Query, '&') => self.flush(),
+                    (At::Path | At::Query, '#') => {
+                        self.end_query();
+                        self.out.push('#');
+                        self.at = At::Fragment;
+                    }
+                    (At::Query, c) => self.pair.push(c),
+                    (_, c) => self.out.push(c),
+                }
+            }
+        }
+        fn end_query(&mut self) {
+            if self.at == At::Query {
+                self.flush();
+                if self.out.ends_with('?') {
+                    self.out.pop();
+                }
+            }
+        }
+    }
+    let mut url = Url {
+        out: String::new(),
+        at: At::Path,
+        pair: String::new(),
+        pair_null: false,
+    };
+    for part in &t.parts {
+        match part {
+            TPart::Lit(s) => url.structural(s),
+            TPart::Expr { unit, mode, span } => {
+                let v = shared.eval(engine, *unit, scope)?;
+                if v.is_unit() {
+                    match url.at {
+                        At::Query => url.pair_null = true,
+                        At::Fragment => {}
+                        At::Path => {
+                            let f = Failure::new(
+                                "this is null in the URL's path; a null is only left out in \
+                                 the query string, as the whole `name={{x}}` pair",
+                            );
+                            return Err(f.at(*span).into_err());
+                        }
+                    }
+                    continue;
+                }
+                let text = to_text(&v);
+                let verbatim = *mode == InterpMode::UrlRaw || v.is::<RawText>();
+                if verbatim {
+                    url.structural(&text);
+                } else {
+                    let encoded: String = utf8_percent_encode(&text, COMPONENT).collect();
+                    match url.at {
+                        At::Query => url.pair.push_str(&encoded),
+                        _ => url.out.push_str(&encoded),
+                    }
+                }
+            }
+        }
+    }
+    url.end_query();
+    Ok(url.out)
+}
+
 /// Render a header value; `None` if any interpolation is null.
 fn render_header(
     shared: &Rc<Shared>,
@@ -811,7 +913,7 @@ fn build(shared: &Rc<Shared>, engine: &Engine, body: &BodyRt, scope: &mut Scope)
         Some(t) => render_method(shared, engine, t, &body.method, scope)?,
         None => body.method.clone(),
     };
-    let url = render(shared, engine, &body.url, scope)?;
+    let url = render_url(shared, engine, &body.url, scope)?;
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         let f = Failure::new(format!(
             "URL `{url}` doesn't start with http:// or https://"
