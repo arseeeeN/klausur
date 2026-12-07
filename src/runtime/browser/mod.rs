@@ -729,6 +729,26 @@ pub fn register(engine: &mut Engine, shared: &Rc<Shared>) {
     element_fn!("text", |l, s| l.text(s));
     element_fn!("value", |l, s| l.value(s));
     element_fn!("checked", |l, s| l.checked(s));
+    element_fn!("get_attribute", |l, s, name: &str| l
+        .attribute(s, name)
+        .map(|v| value::from_json(&v)));
+    // Only on locators, as in Playwright (whose `page.$eval` is discouraged).
+    let s = shared.clone();
+    engine.register_fn("evaluate", move |l: &mut Locator, js: &str| -> R<Dynamic> {
+        Ok(value::from_json(&l.evaluate(
+            &s,
+            js,
+            serde_json::Value::Null,
+        )?))
+    });
+    let s = shared.clone();
+    engine.register_fn(
+        "evaluate",
+        move |l: &mut Locator, js: &str, arg: Dynamic| -> R<Dynamic> {
+            let arg = value::to_json(&arg).map_err(fail)?;
+            Ok(value::from_json(&l.evaluate(&s, js, arg)?))
+        },
+    );
     element_fn!("texts", |l, s| l.texts(s));
     element_fn!("count", |l, s| l.count(s));
     element_fn!("visible", |l, s| l.is_visible(s));

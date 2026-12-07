@@ -1016,6 +1016,8 @@ is `page.locator(sel).click()`.
 | `text()` | Its rendered text (`innerText`), trimmed | attached |
 | `value()` | The value of an input, textarea or select | attached |
 | `checked()` | Whether a checkbox or radio button is checked | attached |
+| `get_attribute(name)` | An attribute's value, `()` if it has none | attached |
+| `evaluate(js)`, `evaluate(js, arg)` | Call a JavaScript function with the element (and `arg`), and return its result: `evaluate("e => e.disabled")`. Promises are awaited. Locators only, as in Playwright | attached |
 | `texts()` | The texts of all matches | nothing |
 | `count()` | How many elements match | nothing |
 | `visible()` | Whether it's visible; false when nothing matches | nothing |
@@ -1037,6 +1039,7 @@ is `page.locator(sel).click()`.
 | `navigate(url)` | Load another URL in the same page. When only the `#fragment` changes, it returns right away: the document stays, and no load follows. `wait_until: "load"` skips waiting for the network (§14.1) |
 | `reload()` | Reload the page and wait as `navigate` does; takes `wait_until:` too |
 | `url`, `title`, `html()` | The page's URL, title and HTML; `html_select(page.html(), sel)` works |
+| `evaluate(js)` | Run JavaScript in the page and return its result (promises are awaited) |
 | `console()` | Console errors and warnings, uncaught exceptions and dialogs so far |
 | `requests()`, `requests(glob)` | What the page requested so far: `#{method, url, headers, body, status, error}` (header names in lowercase) |
 | `route(glob, response)` | Answer matching requests (see below); also on `browser()`, for all its pages |

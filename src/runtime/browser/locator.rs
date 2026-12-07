@@ -295,6 +295,31 @@ impl Locator {
         Ok(v["value"].as_str().unwrap_or_default().to_string())
     }
 
+    /// An attribute of the element (`()` without it), once there is one element.
+    pub fn attribute(&self, shared: &Shared, name: &str) -> R<Json> {
+        let v = self.one(shared, "get_attribute", "attribute", json!(name), |_| None)?;
+        Ok(v["attribute"].clone())
+    }
+
+    /// Call a JavaScript function with the element (and `arg`), as Playwright's
+    /// `locator.evaluate`: `"e => e.disabled"`. Promises are awaited.
+    pub fn evaluate(&self, shared: &Shared, function: &str, arg: Json) -> R<Json> {
+        self.one(shared, "evaluate", "state", Json::Null, |_| None)?;
+        let where_ = json!(format!("`evaluate` on `{}`", self.desc));
+        let js = format!(
+            "(async () => {{
+                const el = ({DOM})({steps}, 'node', null);
+                if (!(el instanceof Element)) throw new Error({where_} + ': the element went away');
+                const f = ({function}\n);
+                if (typeof f !== 'function')
+                    throw new Error({where_} + ' takes a function, like `e => e.disabled`');
+                return await f(el, {arg});
+            }})()",
+            steps = json!(*self.steps),
+        );
+        self.page.eval(&js)
+    }
+
     pub fn checked(&self, shared: &Shared) -> R<bool> {
         let v = self.one(shared, "checked", "checked", Json::Null, |_| None)?;
         Ok(v["checked"] == true)

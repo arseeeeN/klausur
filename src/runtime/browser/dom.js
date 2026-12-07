@@ -150,6 +150,9 @@
         return { error: `${describe(el)} isn't an <input>, <textarea> or <select>` };
       out.value = String(el.value);
       break;
+    case 'attribute':
+      out.attribute = el.getAttribute(arg);
+      break;
     case 'checked':
       if (!checkable(el)) return { error: `${describe(el)} isn't a checkbox or radio button` };
       out.checked = isChecked(el);

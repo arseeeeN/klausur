@@ -74,6 +74,8 @@ Every element method exists on locators and, with a selector first, on pages:
 | `text()` | Rendered text (`innerText`), trimmed | attached |
 | `value()` | An input's/textarea's/select's value | attached |
 | `checked()` | Checkbox/radio state | attached |
+| `get_attribute(name)` (0.9+) | An attribute, `()` if missing | attached |
+| `evaluate(js[, arg])` (0.9+) | Calls a JS function with the element: `evaluate("e => e.disabled")`; locators only | attached |
 | `texts()` | Texts of all matches, right away | (no wait) |
 | `count()` | Number of matches, right away | (no wait) |
 | `visible()` | Whether it's visible, right away; false if nothing matches | (no wait) |

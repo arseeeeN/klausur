@@ -1613,14 +1613,15 @@ test "reload after a long request" {{
     }
 }
 
-/// `ControlOrMeta` is the platform's shortcut key.
+/// Element JavaScript, attributes and the platform's shortcut key.
 #[test]
-fn browser_control_or_meta() {
+fn browser_element_scripts_and_keys() {
     let server = start();
     let p = Project::new("browser-inputs");
     p.file(
         "form.html",
         r##"<!doctype html><title>Inputs</title>
+<button id="save" data-state="idle" disabled>Save</button>
 <div id="editor" contenteditable>text</div>
 <p id="shortcut"></p>
 <script>
@@ -1638,6 +1639,21 @@ fn browser_control_or_meta() {
             r##"
 let url = "{url}"
 
+test "element scripts and attributes" {{
+    let page = browser().open(url)
+    let save = page.locator("#save")
+    expect save.evaluate("e => e.disabled") == true
+    expect save.evaluate("(e, n) => e.textContent.repeat(n)", 2) == "SaveSave"
+    expect save.evaluate("async e => e.tagName") == "BUTTON"
+    expect save.get_attribute("data-state") == "idle"
+    expect save.get_attribute("title") == null
+    expect page.get_attribute("#save", "data-state") == "idle"
+}}
+
+test "evaluate on a locator takes a function" {{
+    browser().open(url).locator("#save").evaluate("document.title")
+}}
+
 test "ControlOrMeta is the platform's shortcut key" {{
     let page = browser().open(url)
     page.press("#editor", "ControlOrMeta+b")
@@ -1651,10 +1667,12 @@ test "ControlOrMeta is the platform's shortcut key" {{
         eprintln!("skipping: no Chrome on this machine");
         return;
     }
-    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(out.code, 1, "{}", out.all());
     for line in [
+        "✓ element scripts and attributes",
+        "`evaluate` on `#save` takes a function, like `e => e.disabled`",
         "✓ ControlOrMeta is the platform's shortcut key",
-        "1 passed",
+        "2 passed, 1 failed",
     ] {
         assert!(out.stdout.contains(line), "missing {line:?}\n{}", out.all());
     }

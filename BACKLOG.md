@@ -351,11 +351,11 @@ keep `this` with defaults and named arguments. Still open:
 - **Named arguments on a map's function properties.** `obj.save(close: false)` becomes
   `obj.save__kw(…)`, which the map doesn't have. (Defaults and named arguments on functions called
   as methods keep `this` since 0.7.)
+- ~~No `get_attribute`, no JavaScript on a located element~~: `get_attribute(name)` and
+  `locator.evaluate(js)` since 0.9.
 - **No exact text match in `filter`.** `has_text` matches substrings, so "Title" also finds
   "Title (de)". Playwright takes a regex or `exact: true`. The library matches labels in
   `evaluate` instead.
-- **No `get_attribute`** (Playwright's `locator.getAttribute`), and no way to run JavaScript on a
-  located element. The library queries the DOM with `page.evaluate` from the document root.
 - **No label or role locators** (`get_by_label`, `get_by_role`). Vaadin links inputs to their
   captions with `aria-labelledby`, so these would work there and in most other UIs.
 - **Frames.** Richtext fields (CKEditor) and Magnolia's page editor live in iframes: the
