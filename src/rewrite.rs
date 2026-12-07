@@ -294,8 +294,18 @@ impl Rewriter<'_> {
                         }
                         if !self.is_named_arg(s, e) {
                             out.push_gen(&format!("\"_{i}\": "));
+                            self.rewrite(s, e, out)?;
+                            continue;
                         }
-                        self.rewrite(s, e, out)?;
+                        // A reserved name (`poll(…, until: …)`) is a map key only in quotes.
+                        let (ns, ne) = ident_at(self.src, s).expect("checked by is_named_arg");
+                        let name = &self.src[ns..ne];
+                        if RESERVED.contains(&name) {
+                            out.push_gen(&format!("\"{name}\""));
+                            self.rewrite(ne, e, out)?;
+                        } else {
+                            self.rewrite(s, e, out)?;
+                        }
                     }
                     out.push_gen("})");
                     pos = close + 1;
@@ -427,6 +437,10 @@ mod tests {
         assert_eq!(
             rewrite("#{ call: 1, with: [2], name: 3 }"),
             r#"#{ "call": 1, "with": [2], name: 3 }"#
+        );
+        assert_eq!(
+            rewrite("poll(f, until: |v| v, for: 1)"),
+            r#"poll__kw(#{"_0": f, "until": |v| v, "for": 1})"#
         );
         assert_eq!(rewrite("0..default"), "0..default");
         assert_eq!(rewrite("#{ a: is_ok }"), "#{ a: is_ok }");
