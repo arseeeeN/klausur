@@ -1008,7 +1008,7 @@ is `page.locator(sel).click()`.
 | `click()` | Click its centre with the mouse, after scrolling it into view | visible, enabled, still, not covered |
 | `hover()` | Move the mouse over it | visible, still, not covered |
 | `fill(text)` | Replace the text of an input, textarea or editable element, as typing would | visible, enabled, editable |
-| `press(key)` | Focus it and press a key: `"Enter"`, `"a"`, `"Shift+Tab"`, `"Control+a"` | attached |
+| `press(key)` | Focus it and press a key: `"Enter"`, `"a"`, `"Shift+Tab"`, `"Control+a"`; `"ControlOrMeta+b"` is Meta on macOS and Control elsewhere | attached |
 | `check()`, `uncheck()` | Click a checkbox or radio button unless it already is in that state | visible, enabled, still, not covered |
 | `select(v)` | Select options of a `<select>` by value or label (a string or an array); returns the values | visible, enabled, the options |
 | `upload(path)` | Set the files of an `<input type="file">` (a path or an array, relative to the file the call is written in) | attached |

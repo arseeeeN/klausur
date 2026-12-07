@@ -1613,6 +1613,53 @@ test "reload after a long request" {{
     }
 }
 
+/// `ControlOrMeta` is the platform's shortcut key.
+#[test]
+fn browser_control_or_meta() {
+    let server = start();
+    let p = Project::new("browser-inputs");
+    p.file(
+        "form.html",
+        r##"<!doctype html><title>Inputs</title>
+<div id="editor" contenteditable>text</div>
+<p id="shortcut"></p>
+<script>
+  document.querySelector('#editor').addEventListener('keydown', e => {
+    if (e.key === 'b' && (e.ctrlKey || e.metaKey))
+      document.querySelector('#shortcut').textContent = (navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey) ? 'platform' : 'other';
+  });
+</script>"##,
+    );
+    let path = p.path("form.html").display().to_string().replace('\\', "/");
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+    p.file(
+        "i.test.kl",
+        &format!(
+            r##"
+let url = "{url}"
+
+test "ControlOrMeta is the platform's shortcut key" {{
+    let page = browser().open(url)
+    page.press("#editor", "ControlOrMeta+b")
+    expect page.text("#shortcut") == "platform"
+}}
+"##
+        ),
+    );
+    let out = p.run(&server, &["test"]);
+    if out.all().contains("couldn't find Chrome") {
+        eprintln!("skipping: no Chrome on this machine");
+        return;
+    }
+    assert_eq!(out.code, 0, "{}", out.all());
+    for line in [
+        "✓ ControlOrMeta is the platform's shortcut key",
+        "1 passed",
+    ] {
+        assert!(out.stdout.contains(line), "missing {line:?}\n{}", out.all());
+    }
+}
+
 /// Styled checkboxes draw their label over the input; the label is part of the control.
 #[test]
 fn checkbox_under_its_own_label() {

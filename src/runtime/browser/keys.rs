@@ -1,5 +1,6 @@
 //! Key names for `page.press`, in the form of the DOM's `KeyboardEvent.key`: `"Enter"`, `"a"`,
-//! or a combination such as `"Shift+Tab"` or `"Control+a"`.
+//! or a combination such as `"Shift+Tab"`, `"Control+a"` or `"ControlOrMeta+b"` (Meta on macOS,
+//! Control elsewhere).
 
 #[derive(Debug)]
 pub struct Key {
@@ -45,12 +46,19 @@ pub fn parse(combo: &str) -> Result<Key, String> {
         .ok_or_else(|| format!("`{combo}` names no key"))?;
     let mut modifiers = 0;
     for m in parts {
+        // As Playwright's: the platform's shortcut key, so `ControlOrMeta+b` is bold everywhere.
+        if m.eq_ignore_ascii_case("ControlOrMeta") {
+            modifiers |= if cfg!(target_os = "macos") { 4 } else { 2 };
+            continue;
+        }
         let bit = MODIFIERS
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(m))
             .map(|(_, b)| *b)
             .ok_or_else(|| {
-                format!("`{m}` isn't a modifier key; use Alt, Control, Meta or Shift")
+                format!(
+                    "`{m}` isn't a modifier key; use Alt, Control, Meta, ControlOrMeta or Shift"
+                )
             })?;
         modifiers |= bit;
     }
@@ -120,6 +128,13 @@ mod tests {
         );
         assert_eq!(parse("Shift+a").unwrap().text.as_deref(), Some("A"));
         assert_eq!(parse("Control++").unwrap().key, "+");
+        let bold = parse("ControlOrMeta+b").unwrap();
+        let platform = if cfg!(target_os = "macos") { 4 } else { 2 };
+        assert_eq!((bold.modifiers, bold.text), (platform, None));
+        assert_eq!(
+            parse("Shift+ControlOrMeta+z").unwrap().modifiers,
+            platform | 8
+        );
         assert!(parse("Hyper+a").unwrap_err().contains("isn't a modifier"));
         assert!(parse("Enterr").unwrap_err().contains("isn't a key"));
     }
