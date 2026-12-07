@@ -1221,7 +1221,13 @@ fn parse_diag(e: &rhai::ParseError, sources: &crate::source::Sources, span: Opti
             if rest.is_some_and(|r| r.starts_with('(')) {
                 d = d.help(format!(
                     "`{modifier}(…)` goes on a request's declaration, between its parameters and \
-                     `{{`: `@name(params) {modifier}(…) {{ … }}`, not at the call"
+                     `{{`: `@name(params) {modifier}(…) {{ … }}`, not at the call{}",
+                    if modifier == "poll" {
+                        "; to poll at a call, use the built-in: \
+                         `poll(|| name(args), until: |r| r.status == 200, within: \"5s\")`"
+                    } else {
+                        ""
+                    }
                 ));
             }
         }

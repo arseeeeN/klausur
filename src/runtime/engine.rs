@@ -509,6 +509,25 @@ fn register_functions(engine: &mut Engine, shared: &Rc<Shared>) {
             Ok(rows)
         },
     );
+    // `poll(|| …, until: |v| …, within: "5s")`: §7.3's options, for any call.
+    let s = shared.clone();
+    engine.register_fn("poll", move |ncx: NativeCallContext, f: FnPtr| {
+        request::poll_fn(&s, &ncx, f, Map::new())
+    });
+    let s = shared.clone();
+    engine.register_fn("poll__kw", move |ncx: NativeCallContext, mut opts: Map| {
+        let f = opts.remove("_0").and_then(|f| f.try_cast::<FnPtr>());
+        if opts.keys().any(|k| k.starts_with('_')) {
+            return Err(Failure::new("`poll` takes one function, then named options").into_err());
+        }
+        match f {
+            Some(f) => request::poll_fn(&s, &ncx, f, opts),
+            None => Err(Failure::new(
+                "`poll` needs a function to call first: `poll(|| page(url), until: |r| r.status == 200)`",
+            )
+            .into_err()),
+        }
+    });
     for (name, kind) in [
         ("scoped", ScopeKind::Scoped),
         ("transaction", ScopeKind::Transaction),

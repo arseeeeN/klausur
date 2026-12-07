@@ -95,25 +95,6 @@ test "saving a page announces the change" {
   it is, which matches practice (`@chat` and `@chatStream` are two endpoints anyway), and the
   language server can tell from the definition that `r.events` is a stream.
 
-## `poll` as a built-in, for any call
-
-`poll` is a modifier on request declarations only. Waiting for a background change on a request
-that otherwise doesn't poll means declaring a second block with the same connection. A built-in
-covers that, and anything else that settles over time (a browser read, a file, a helper):
-
-```
-let r = poll(|| page(site, "/news"), until: |r| r.status == 200, within: "5s")
-poll(|| file_exists("out/report.pdf"), until: |done| done, every: "200ms", within: "10s")
-```
-
-- Same options and reports as the modifier: `until`/`within`/`every`/`stable_for`, and
-  `while`/`for`. Returns the last value; a call that throws counts as "not yet" for `until`,
-  as for requests that get no response.
-- A function, not call-site syntax (`page(url, path) poll(…)`): no grammar change, and it works
-  for any expression, not only requests.
-- Writing the modifier at a call says that `poll` goes on the declaration; once the built-in
-  exists, that help should point at it too (`parse_diag` in `src/load.rs`).
-
 ## Browser: rich-text editors
 
 Testing a contenteditable editor (ProseMirror, TipTap) needs two things klausur can't do

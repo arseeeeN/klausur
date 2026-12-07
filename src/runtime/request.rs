@@ -387,6 +387,200 @@ fn poll_while(
     }
 }
 
+/// The `poll(|| …, until: …)` built-in: call a function until a condition holds, for anything
+/// that settles over time (a request that doesn't poll by itself, a browser read, a file). Its
+/// options are the `poll` modifier's. Without `until` or `while`, it calls until the call
+/// doesn't fail.
+pub fn poll_fn(
+    shared: &Rc<Shared>,
+    ncx: &rhai::NativeCallContext,
+    f: rhai::FnPtr,
+    mut opts: Map,
+) -> R<Dynamic> {
+    let fail = |m: String| Failure::new(m).into_err();
+    for k in opts.keys() {
+        if !["until", "while", "every", "within", "for", "stable_for"].contains(&k.as_str()) {
+            return Err(fail(format!(
+                "`poll` takes `until`, `while`, `every`, `within`, `for` and `stable_for`, not `{k}`"
+            )));
+        }
+    }
+    let closure = |name: &str, opts: &mut Map| -> R<Option<rhai::FnPtr>> {
+        match opts.remove(name) {
+            None => Ok(None),
+            Some(v) => v.try_cast::<rhai::FnPtr>().map(Some).ok_or_else(|| {
+                fail(format!(
+                    "`poll`'s `{name}` takes a closure that gets the value, like `|r| r.status == 200`"
+                ))
+            }),
+        }
+    };
+    let until = closure("until", &mut opts)?;
+    let while_ = closure("while", &mut opts)?;
+    let duration = |name: &str, opts: &mut Map| -> R<Option<Duration>> {
+        opts.remove(name)
+            .map(|v| crate::testing::parse_duration(&v))
+            .transpose()
+    };
+    let every = duration("every", &mut opts)?.unwrap_or(POLL_EVERY);
+    let within = duration("within", &mut opts)?;
+    let lasting = duration("for", &mut opts)?;
+    let stable = duration("stable_for", &mut opts)?;
+    let check = |cond: &rhai::FnPtr, name: &str, v: &Dynamic| -> R<bool> {
+        let held = cond.call_within_context::<Dynamic>(ncx, (v.clone(),))?;
+        held.as_bool().map_err(|_| {
+            fail(format!(
+                "`poll`'s `{name}` must give true or false, got {}",
+                value::display(&held)
+            ))
+        })
+    };
+    let started = Instant::now();
+    let mut attempts = 0;
+
+    if let Some(cond) = while_ {
+        let Some(lasting) = lasting else {
+            return Err(fail(
+                "`poll(…, while: …)` needs `for`: how long it must keep holding".into(),
+            ));
+        };
+        if until.is_some() || within.is_some() || stable.is_some() {
+            return Err(fail(
+                "`poll` takes `while` with `for`, or `until` with `within` and `stable_for`".into(),
+            ));
+        }
+        loop {
+            attempts += 1;
+            let v = f.call_within_context::<Dynamic>(ncx, ())?;
+            let elapsed = started.elapsed();
+            if !check(&cond, "while", &v)? {
+                let mut e = Failure::new(format!(
+                    "`while` stopped holding after {} ({attempts} {})",
+                    crate::testing::humantime(elapsed),
+                    if attempts == 1 { "poll" } else { "polls" },
+                ));
+                e.detail(("value".into(), shown(&v)));
+                return Err(e.into_err());
+            }
+            if elapsed >= lasting {
+                return Ok(v);
+            }
+            if let Err(why) = wait(shared, every.min(lasting - elapsed)) {
+                return Err(fail(format!(
+                    "`poll` was still polling after {attempts} attempts when {why}"
+                )));
+            }
+        }
+    }
+
+    if lasting.is_some() {
+        return Err(fail(
+            "`poll`'s `for` goes with `while`; `until` takes `within`".into(),
+        ));
+    }
+    let within = within.unwrap_or(POLL_WITHIN);
+    let mut holding_since: Option<Instant> = None;
+    let mut longest = Duration::ZERO;
+    let mut ever_held = false;
+    loop {
+        attempts += 1;
+        let last = match f.call_within_context::<Dynamic>(ncx, ()) {
+            Ok(v) => {
+                let held = match &until {
+                    Some(cond) => check(cond, "until", &v)?,
+                    None => true,
+                };
+                ever_held |= held;
+                let settled = match (held, stable) {
+                    (false, _) => false,
+                    (true, None) => true,
+                    (true, Some(stable)) => match holding_since {
+                        None => {
+                            holding_since = Some(Instant::now());
+                            stable.is_zero()
+                        }
+                        Some(since) => {
+                            longest = longest.max(since.elapsed());
+                            since.elapsed() >= stable
+                        }
+                    },
+                };
+                if settled {
+                    return Ok(v);
+                }
+                if !held {
+                    holding_since = None;
+                }
+                Ok(v)
+            }
+            // A failing call is "not yet": a request's own `expect`, a page that isn't there.
+            Err(e) => {
+                holding_since = None;
+                Err(e)
+            }
+        };
+        let elapsed = started.elapsed();
+        let gave_up = if elapsed + every > within {
+            let times = if attempts == 1 { "time" } else { "times" };
+            let what = match (stable, &until, &last) {
+                (Some(stable), _, _) if ever_held => format!(
+                    "and it held, but never for {} in a row{}",
+                    crate::testing::humantime(stable),
+                    if longest > Duration::ZERO {
+                        format!(" (at most {})", crate::testing::humantime(longest))
+                    } else {
+                        String::new()
+                    }
+                ),
+                (_, None, _) => "but the call kept failing".to_string(),
+                (_, Some(_), Err(_)) => "but `until` never held; the last call failed".to_string(),
+                (_, Some(_), Ok(_)) => "but `until` never held".to_string(),
+            };
+            format!(
+                "`poll` called {attempts} {times} over {}, {what}",
+                crate::testing::humantime(elapsed)
+            )
+        } else {
+            match wait(shared, every) {
+                Ok(()) => continue,
+                Err(why) => {
+                    format!("`poll` was still polling after {attempts} attempts when {why}")
+                }
+            }
+        };
+        return Err(match last {
+            Ok(v) => {
+                let mut e = Failure::new(gave_up);
+                e.detail(("last value".into(), shown(&v)));
+                e.into_err()
+            }
+            Err(err) => {
+                // Keep what the last attempt's failure carries (its exchange, its page).
+                let mut e = shared.to_failure(&err, None);
+                let last = std::mem::replace(&mut e.message, gave_up);
+                e.detail(("last attempt".into(), last));
+                e.into_err()
+            }
+        });
+    }
+}
+
+/// A polled value for a report: a response as its status and body, anything else shortened.
+fn shown(v: &Dynamic) -> String {
+    let text = match v.read_lock::<Map>() {
+        Some(m) if m.contains_key("status") && m.contains_key("request") => format!(
+            "status {}, body {}",
+            m["status"],
+            value::display(m.get("body").unwrap_or(&Dynamic::UNIT))
+        ),
+        _ => value::display(v),
+    };
+    match text.char_indices().nth(300) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text,
+    }
+}
+
 /// Evaluate the condition against a response: a boolean expression, or a closure taking the
 /// response.
 fn cond_holds(

@@ -1122,6 +1122,84 @@ fn load_errors_exit_2() {
 }
 
 #[test]
+fn poll_builtin() {
+    let server = start();
+    let p = project(
+        "poll-builtin",
+        r##"
+@flakyRaw(key) {
+    connection { GET {{base}}/flaky/{{key}} }
+}
+@flakyOk(key) {
+    connection { GET {{base}}/flaky/{{key}} }
+    expect status == 200
+}
+
+test "until a response holds" {
+    let r = poll(|| flakyRaw("a"), until: |r| r.status == 200, every: "10ms", within: "5s")
+    expect r.body.attempts == 3
+}
+
+test "without until, until the call succeeds" {
+    expect poll(|| flakyOk("b"), every: "10ms").body.attempts == 3
+}
+
+test "any value" {
+    let n = 0
+    expect poll(|| { n += 1; n }, until: |v| v == 3, every: "1ms") == 3
+    expect poll(|| 1, while: |v| v == 1, for: "50ms", every: "10ms") == 1
+}
+
+test "stable_for" {
+    let n = 0
+    expect poll(|| { n += 1; n }, until: |v| v >= 2, every: "10ms", stable_for: "50ms") > 5
+}
+
+test "gives up" {
+    poll(|| 1, until: |v| v == 2, every: "10ms", within: "100ms")
+}
+
+test "gives up on a failing call" {
+    poll(|| flakyOk("c"), every: "10ms", within: "15ms")
+}
+
+test "while stops holding" {
+    let n = 0
+    poll(|| { n += 1; n }, while: |v| v < 3, for: "1s", every: "1ms")
+}
+
+test "until needs a closure" {
+    poll(|| 1, until: true)
+}
+
+test "for goes with while" {
+    poll(|| 1, until: |v| true, for: "1s")
+}
+"##,
+    );
+    let out = p.run(&server, &["test"]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    for line in [
+        "✓ until a response holds",
+        "✓ without until, until the call succeeds",
+        "✓ any value",
+        "✓ stable_for",
+        "but `until` never held",
+        "last value: 1",
+        "but the call kept failing",
+        "last attempt:",
+        "GET http",
+        "`while` stopped holding after",
+        "value: 3",
+        "`poll`'s `until` takes a closure",
+        "`poll`'s `for` goes with `while`",
+        "4 passed, 5 failed",
+    ] {
+        assert!(out.stdout.contains(line), "missing {line:?}\n{}", out.all());
+    }
+}
+
+#[test]
 fn request_modifiers_at_a_call_explain_where_they_go() {
     let server = start();
     let p = Project::new("modifier-at-call");

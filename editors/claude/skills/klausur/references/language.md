@@ -117,7 +117,7 @@ it created (to test deletion) and the registered undo still succeeds afterwards.
 errors, 429, 5xx) are retried 3 times.
 
 **Request modifiers** (between parameters and `{`, evaluated per call; only on the declaration,
-not at a call: to poll a request that doesn't, declare a second one with `poll`):
+not at a call: to poll at a call, use the `poll(|| …)` built-in below):
 - `timeout("90s")`: per-request timeout (default 30 s, or `--timeout`).
 - `poll(until: body.state == "done", every: "1s", within: "60s")`: repeat until the condition
   holds (`until` sees the response like `expect`; can be a closure `|r| r.status == 200`). No
@@ -127,6 +127,13 @@ not at a call: to poll a request that doesn't, declare a second one with `poll`)
   burst (reloading its config several times for one change). Instead of `poll` + `sleep` + `poll`.
 - `poll(while: body.total == 0, every: "1s", for: "15s")`: check something *keeps* holding for
   the whole time; fails on the first response where it doesn't.
+
+**`poll(|| …)` built-in** (0.9+), the same options for any call, returning the last value:
+`poll(|| page(site, "/x"), until: |r| r.status == 200, within: "5s")`,
+`poll(|| file_exists(p), until: |ok| ok)`, `poll(|| count(), while: |n| n == 0, for: "10s")`.
+Without `until`/`while` it repeats until the call doesn't fail (its own `expect` passes). With
+`until`, a failing call counts as "not yet". Every attempt runs in full, `undo`s included: poll
+reads, not creates.
 
 ## Calling requests
 

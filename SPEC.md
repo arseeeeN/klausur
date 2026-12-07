@@ -586,6 +586,24 @@ a file the service should ignore never gets indexed.
 A polling call blocks the test that makes it, like any other request. Polling needs no
 `async` in the scripting language.
 
+The built-in `poll(f, …)` does the same for any call: a request that doesn't poll by itself, a
+browser read, a file, a helper. It calls `f` until the condition holds and returns the last value.
+
+```
+let r = poll(|| page(site, "/news"), until: |r| r.status == 200, within: "5s")
+poll(|| file_exists("out/report.pdf"), until: |done| done, every: "200ms")
+poll(|| publish(id))                       // until the call succeeds: its own `expect` passes
+poll(|| count(), while: |n| n == 0, for: "10s")
+```
+
+- It takes the modifier's options. `until` and `while` are closures that get the value.
+- Without `until` or `while`, it calls `f` until the call doesn't fail.
+- With `until`, a call that fails counts as "not yet", like an attempt without a response;
+  when it gives up, the report shows the last value, or the last failure with its exchange.
+  With `while`, a failing call fails at once.
+- Every attempt runs `f` in full, `undo`s included: poll reads, not requests that create
+  things.
+
 *(post-v1)* Modifiers on `fn`s.
 
 ### 7.4 Parallel tests
