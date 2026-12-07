@@ -1007,7 +1007,7 @@ is `page.locator(sel).click()`.
 |---|---|---|
 | `click()` | Click its centre with the mouse, after scrolling it into view | visible, enabled, still, not covered |
 | `hover()` | Move the mouse over it | visible, still, not covered |
-| `fill(text)` | Replace the text of an input, textarea or editable element, as typing would | visible, enabled, editable |
+| `fill(text)` | Replace the text of an input, textarea or editable element, as typing would. Date, time, `datetime-local`, month, week, colour and range inputs get the value set directly, in their fixed format (`"2026-12-24"`, `"13:30"`, `"#ff0000"`), with `input` and `change` events | visible, enabled, editable |
 | `press(key)` | Focus it and press a key: `"Enter"`, `"a"`, `"Shift+Tab"`, `"Control+a"`; `"ControlOrMeta+b"` is Meta on macOS and Control elsewhere | attached |
 | `check()`, `uncheck()` | Click a checkbox or radio button unless it already is in that state | visible, enabled, still, not covered |
 | `select(v)` | Select options of a `<select>` by value or label (a string or an array); returns the values | visible, enabled, the options |
@@ -1028,8 +1028,9 @@ is `page.locator(sel).click()`.
 - "Still" means its box didn't change between two checks 25 ms apart, so a click doesn't land
   where a sliding or growing element was a moment ago. Playwright compares two animation frames;
   those stop in background tabs, which `--headed` runs with several pages have.
-- Some mistakes fail at once rather than wait, as in Playwright: filling a checkbox, `select`
-  on something that isn't a `<select>`, checking something that isn't a checkbox.
+- Some mistakes fail at once rather than wait, as in Playwright: filling a checkbox, a date that
+  isn't in the input's format (`"24.12.2026"`), text in a number input, `select` on something
+  that isn't a `<select>`, checking something that isn't a checkbox.
 - `page.press(key)` presses a key wherever the focus is.
 
 ### 14.3 Pages

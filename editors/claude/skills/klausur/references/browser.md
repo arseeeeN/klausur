@@ -65,7 +65,7 @@ Every element method exists on locators and, with a selector first, on pages:
 |---|---|---|
 | `click()` | Real mouse click at its centre, after scrolling into view | visible, enabled, still, not covered |
 | `hover()` | Moves the mouse over it | visible, still, not covered |
-| `fill(text)` | Replaces an input's/textarea's/editable's text, as typing | visible, enabled, editable |
+| `fill(text)` | Replaces an input's/textarea's/editable's text, as typing. Date/time/month/week/colour/range inputs (0.9+): sets the value in ISO form, `"2026-12-24"`, `"13:30"`, `"2026-12-24T13:30"` | visible, enabled, editable |
 | `press(key)` | Focuses it and presses `"Enter"`, `"a"`, `"Shift+Tab"`, `"Control+a"`; `"ControlOrMeta+b"` (0.9+) is Meta on macOS, Control elsewhere | attached |
 | `check()`, `uncheck()` | Clicks a checkbox/radio unless already in that state | visible, enabled, still, not covered |
 | `select(v)` | Selects `<select>` options by value or label (string or array); returns values | visible, enabled, options present |

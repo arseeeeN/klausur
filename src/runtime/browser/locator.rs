@@ -152,11 +152,15 @@ impl Locator {
     }
 
     pub fn fill(&self, shared: &Shared, text: &str) -> R<()> {
-        self.one(shared, "fill", "fill", Json::Null, |v| {
+        let v = self.one(shared, "fill", "fill", json!(text), |v| {
             not_visible(v).or_else(|| disabled(v)).or_else(|| {
                 (v["editable"] == false).then(|| format!("{} is read-only", element(v)))
             })
         })?;
+        // Dates, colours and the like: the script set the value itself.
+        if v["done"] == true {
+            return Ok(());
+        }
         // The script selected the current text; typing replaces it, with real input events.
         if text.is_empty() {
             self.page.press("Backspace")

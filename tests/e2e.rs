@@ -1613,18 +1613,24 @@ test "reload after a long request" {{
     }
 }
 
-/// Element JavaScript, attributes and the platform's shortcut key.
+/// Date-like inputs, element JavaScript, attributes and the platform's shortcut key.
 #[test]
-fn browser_element_scripts_and_keys() {
+fn browser_inputs_and_element_scripts() {
     let server = start();
     let p = Project::new("browser-inputs");
     p.file(
         "form.html",
         r##"<!doctype html><title>Inputs</title>
+<input type="date" id="day"> <input type="time" id="at"> <input type="datetime-local" id="when">
+<input type="month" id="month"> <input type="color" id="colour"> <input type="range" id="level">
+<input type="number" id="count">
+<p id="changes"></p>
 <button id="save" data-state="idle" disabled>Save</button>
 <div id="editor" contenteditable>text</div>
 <p id="shortcut"></p>
 <script>
+  for (const el of document.querySelectorAll('input'))
+    el.addEventListener('change', () => { document.querySelector('#changes').textContent += el.id + ' '; });
   document.querySelector('#editor').addEventListener('keydown', e => {
     if (e.key === 'b' && (e.ctrlKey || e.metaKey))
       document.querySelector('#shortcut').textContent = (navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey) ? 'platform' : 'other';
@@ -1638,6 +1644,30 @@ fn browser_element_scripts_and_keys() {
         &format!(
             r##"
 let url = "{url}"
+
+test "date-like inputs are set, not typed" {{
+    let page = browser().open(url)
+    page.fill("#day", "2026-12-24")
+    page.fill("#at", "13:30")
+    page.fill("#when", "2026-12-24T13:30")
+    page.fill("#month", "2026-12")
+    page.fill("#colour", "#ff0000")
+    page.fill("#level", "70")
+    page.fill("#count", "42")
+    expect page.value("#day") == "2026-12-24"
+    expect page.value("#when") == "2026-12-24T13:30"
+    expect page.value("#colour") == "#ff0000"
+    expect page.value("#count") == "42"
+    expect page.text("#changes") == "day at when month colour level"
+}}
+
+test "a malformed date fails" {{
+    browser().open(url).fill("#day", "24.12.2026")
+}}
+
+test "text in a number input fails" {{
+    browser().open(url).fill("#count", "many")
+}}
 
 test "element scripts and attributes" {{
     let page = browser().open(url)
@@ -1669,10 +1699,13 @@ test "ControlOrMeta is the platform's shortcut key" {{
     }
     assert_eq!(out.code, 1, "{}", out.all());
     for line in [
+        "✓ date-like inputs are set, not typed",
+        r#""24.12.2026" isn't a valid value for an input of type "date""#,
+        r#"an input of type "number" can't take "many""#,
         "✓ element scripts and attributes",
         "`evaluate` on `#save` takes a function, like `e => e.disabled`",
         "✓ ControlOrMeta is the platform's shortcut key",
-        "2 passed, 1 failed",
+        "3 passed, 3 failed",
     ] {
         assert!(out.stdout.contains(line), "missing {line:?}\n{}", out.all());
     }

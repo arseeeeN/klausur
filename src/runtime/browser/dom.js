@@ -180,13 +180,31 @@
       el.focus();
       break;
     case 'fill': {
-      if (kind && ['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'range',
-        'color', 'hidden'].includes(kind))
+      // As Playwright's: these take their value as text in a fixed format (`2026-12-24`,
+      // `13:30`, `#ff0000`), set directly. Typed, a date would have to follow the locale's order.
+      const setValue = ['color', 'date', 'time', 'datetime-local', 'month', 'range', 'week'];
+      if (kind && ['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image',
+        'hidden'].includes(kind))
         return { error: `an input of type "${kind}" can't be filled` };
+      if (kind === 'number' && arg.trim() !== '' && isNaN(Number(arg.trim())))
+        return { error: `an input of type "number" can't take ${JSON.stringify(arg)}` };
       if (!['INPUT', 'TEXTAREA'].includes(el.tagName) && !el.isContentEditable)
         return { error: `${describe(el)} isn't an <input>, <textarea> or [contenteditable] element` };
       out.editable = !el.readOnly;
       if (!out.visible || !out.enabled || !out.editable) break;
+      if (setValue.includes(kind)) {
+        const value = arg.trim();
+        el.focus();
+        el.value = value;
+        if (el.value !== value)
+          return { error: `${JSON.stringify(value)} isn't a valid value for an input of type "${kind}"${
+            { date: ' (use 2026-12-24)', time: ' (use 13:30)', 'datetime-local': ' (use 2026-12-24T13:30)',
+              month: ' (use 2026-12)', week: ' (use 2026-W52)', color: ' (use #ff0000)' }[kind] || ''}` };
+        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        out.done = true;
+        break;
+      }
       // Select what's there, so the typing that follows replaces it.
       el.focus();
       if (el.select) el.select();
