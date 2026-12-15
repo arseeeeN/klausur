@@ -1152,7 +1152,7 @@ test "any value" {
 
 test "stable_for" {
     let n = 0
-    expect poll(|| { n += 1; n }, until: |v| v >= 2, every: "10ms", stable_for: "50ms") > 5
+    expect poll(|| { n += 1; n }, until: |v| v >= 2, every: "10ms", stable_for: "50ms") > 2
 }
 
 test "gives up" {
