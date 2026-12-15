@@ -71,6 +71,8 @@ pub struct BodyRt {
     pub timeout: Option<usize>,
     /// `poll(...)` modifier: repeat the request until a condition holds.
     pub poll: Option<PollRt>,
+    /// `stream` modifier: return once the headers are in, and read the body as it arrives.
+    pub stream: bool,
 }
 
 pub struct PollRt {
@@ -613,21 +615,29 @@ fn cond_holds(
 pub fn wait(shared: &Shared, d: Duration) -> Result<(), &'static str> {
     let until = Instant::now() + d;
     loop {
-        if shared.flags.interrupted() {
-            return Err("it was interrupted");
+        if let Some(why) = stop_reason(shared) {
+            return Err(why);
         }
         let now = Instant::now();
-        if let Some(deadline) = shared.flags.deadline.get()
-            && shared.flags.unwinding.get() == 0
-            && now >= deadline
-        {
-            return Err("the test timed out");
-        }
         if now >= until {
             return Ok(());
         }
         std::thread::sleep((until - now).min(Duration::from_millis(50)));
     }
+}
+
+/// Why a wait must end now: the run was interrupted or the test timed out.
+pub fn stop_reason(shared: &Shared) -> Option<&'static str> {
+    if shared.flags.interrupted() {
+        return Some("it was interrupted");
+    }
+    if let Some(deadline) = shared.flags.deadline.get()
+        && shared.flags.unwinding.get() == 0
+        && Instant::now() >= deadline
+    {
+        return Some("the test timed out");
+    }
+    None
 }
 
 fn bind(shared: &Rc<Shared>, engine: &Engine, req: &RequestRt, args: Args) -> R<Scope<'static>> {
@@ -722,6 +732,9 @@ pub fn perform(
     );
     let started = Instant::now();
     shared.requests_sent.set(shared.requests_sent.get() + 1);
+    if body.stream {
+        return open_stream(shared, body, &prepared, exchange, timeout, started, scope);
+    }
     let received = match http::send(&shared.agent, &prepared, timeout) {
         Ok(r) => r,
         Err(e) => {
@@ -777,6 +790,92 @@ pub fn perform(
             scope.push_dynamic(k.to_string(), v.clone());
         }
     }
+    Ok((result, exchange))
+}
+
+/// `stream`: send the request and return once the headers are in; `events` or `lines` read
+/// the body as it arrives.
+fn open_stream(
+    shared: &Rc<Shared>,
+    body: &BodyRt,
+    prepared: &Prepared,
+    mut exchange: Exchange,
+    timeout: Duration,
+    started: Instant,
+    scope: &mut Scope,
+) -> R<(Map, Exchange)> {
+    let opened = match http::open(&shared.agent, prepared, timeout) {
+        Ok(o) => o,
+        Err(e) => {
+            {
+                let mut state = shared.state.borrow_mut();
+                state.last_http_transient = e.transient;
+                state.last_http_timed_out = e.timed_out;
+                state.last_http_failed = true;
+            }
+            exchange.error = Some(e.message.clone());
+            exchange.duration = Some(started.elapsed());
+            trace(
+                shared,
+                format!("  {} {}", style::red("✗"), style::red(&e.message)),
+            );
+            let message = if e.timed_out {
+                format!(
+                    "no response headers within {}",
+                    crate::testing::humantime(timeout)
+                )
+            } else {
+                e.message.clone()
+            };
+            let f = Failure::new(format!(
+                "{} {} failed: {message}",
+                prepared.method, prepared.url
+            ));
+            return Err(fail_with(f, &exchange, body.span));
+        }
+    };
+    shared.state.borrow_mut().last_http_transient = http::is_transient_status(opened.status);
+    super::cookies::store(shared, &prepared.url, &opened.headers);
+    exchange.status = Some(opened.status);
+    exchange.response_headers = opened.headers.clone();
+    exchange.duration = Some(started.elapsed());
+    trace(
+        shared,
+        format!(
+            "  {} {} {} {}",
+            style::dim("←"),
+            opened.status,
+            reason(opened.status),
+            style::dim(format!("({} ms, streaming)", started.elapsed().as_millis()))
+        ),
+    );
+    let received = Received {
+        status: opened.status,
+        headers: opened.headers,
+        body: Vec::new(),
+        duration: started.elapsed(),
+    };
+    let mut result = response_map(prepared, &received);
+    result.remove("events");
+    result.remove("body");
+    result.remove("raw");
+    let is_sse = result["headers"]
+        .read_lock::<Map>()
+        .and_then(|h| h.get("content-type").map(|v| v.to_string()))
+        .is_some_and(|ct| ct.starts_with("text/event-stream"));
+    let kind = if is_sse {
+        super::stream::Kind::Events
+    } else {
+        super::stream::Kind::Lines
+    };
+    let stream = super::stream::start(opened.body, kind, started, exchange.clone());
+    result.insert(kind.field().into(), Dynamic::from(stream));
+    for (k, v) in &result {
+        if k != "request" {
+            scope.push_dynamic(k.to_string(), v.clone());
+        }
+    }
+    exchange.response_body = Some(format!("(streamed: read it with `{}`)", kind.field()));
     Ok((result, exchange))
 }
 

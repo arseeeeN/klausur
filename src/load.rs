@@ -278,6 +278,7 @@ pub fn load(paths: &[PathBuf], opts: LoadOptions) -> Result<Program, LoadError> 
                     if let Some(mut body) = c.body(&engine, file, &r.body) {
                         body.timeout = mods.timeout;
                         body.poll = mods.poll;
+                        body.stream = mods.stream;
                         requests.push(Rc::new(RequestRt {
                             name: r.name.clone(),
                             span: r.name_span,
@@ -555,6 +556,7 @@ fn compile_lib(
 struct RequestMods {
     timeout: Option<usize>,
     poll: Option<PollRt>,
+    stream: bool,
 }
 
 struct Compiler<'a> {
@@ -666,9 +668,10 @@ impl Compiler<'_> {
         }
     }
 
-    /// Request modifiers: `timeout(...)` and `poll(until: ..., every: ..., within: ...)`.
+    /// Request modifiers: `timeout(...)`, `poll(until: ..., every: ..., within: ...)` and
+    /// `stream`.
     fn request_modifiers(&mut self, engine: &Engine, file: FileId, mods: &[Span]) -> RequestMods {
-        const NAMES: [&str; 2] = ["timeout", "poll"];
+        const NAMES: [&str; 3] = ["timeout", "poll", "stream"];
         let src = self.src(file).to_string();
         let mut out = RequestMods::default();
         let mut seen: Vec<&str> = Vec::new();
@@ -679,7 +682,7 @@ impl Compiler<'_> {
             let name = &src[ns..ne];
             let Some(name) = NAMES.iter().copied().find(|n| *n == name) else {
                 let mut d = Diag::at(Span::new(file, ns, ne), format!("`{name}` can't be used on a request"))
-                    .help("requests support `timeout(\"5s\")` and `poll(until: ...)`; other modifiers work on tests");
+                    .help("requests support `timeout(\"5s\")`, `poll(until: ...)` and `stream`; other modifiers work on tests");
                 if let Some(s) = suggest(name, NAMES) {
                     d = d.help(format!("did you mean `{s}`?"));
                 }
@@ -692,6 +695,16 @@ impl Compiler<'_> {
                 continue;
             }
             seen.push(name);
+            if name == "stream" {
+                if m.end > ne {
+                    self.diags.push(
+                        Diag::at(*m, "`stream` takes no options")
+                            .help("write `@name(params) stream { … }`"),
+                    );
+                }
+                out.stream = true;
+                continue;
+            }
             let usage = match name {
                 "timeout" => "`timeout` needs a duration, e.g. `timeout(\"5s\")`",
                 _ => {
@@ -712,6 +725,16 @@ impl Compiler<'_> {
             } else {
                 out.poll = self.poll(engine, file, &src, *m, s, e);
             }
+        }
+        if out.stream
+            && out.poll.is_some()
+            && let Some(m) = mods.first()
+        {
+            self.diags.push(
+                Diag::at(*m, "`poll` and `stream` don't go together").help(
+                    "a streamed response returns after its headers; poll for one with the `poll(|| …)` built-in",
+                ),
+            );
         }
         out
     }
@@ -916,6 +939,7 @@ impl Compiler<'_> {
             span: b.connection.span,
             timeout: None,
             poll: None,
+            stream: false,
         })
     }
 

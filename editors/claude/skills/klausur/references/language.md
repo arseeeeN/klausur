@@ -104,6 +104,17 @@ interpolated as the whole first word: `{{method}} {{base}}/x`. Redirects aren't 
 (lowercase names), `body` (parsed JSON, or a string), `raw` (blob), `duration` (ms), `events`
 (parsed SSE for `text/event-stream`), and the parameters.
 
+**Streamed responses** (0.9+): with the `stream` modifier, `@chat(msg) stream { … }`, the call
+returns once the headers are in (`expect` sees `status`/`headers`), and instead of `body` the
+response has `events` (`text/event-stream`) or `lines` (anything else, e.g. NDJSON): a stream
+filled as the body arrives. `r.events.next(within: "5s")` (`()` at the end),
+`r.events.wait_for(|e| e.event == "complete", within: "60s")`, `read_all()` (waits for the end),
+`seen()` (all so far), `text()`, `ended`, `r.close()`. Items: `#{event, data, id, at}` or
+`#{text, data, at}`; `data` is parsed JSON if it is JSON; `at` is ms since the request was sent.
+`timeout` covers only the headers, so endless feeds work: open the feed, make the change, then
+`wait_for` its event. The stream closes when nothing refers to it any more. `SSE` isn't a verb.
+
+
 **`let name = expr`**: captures, same scope as `expect`; they become fields of the result.
 
 **`undo`**: how to reverse the request; captured values and parameters are frozen when it's
@@ -119,6 +130,7 @@ errors, 429, 5xx) are retried 3 times.
 **Request modifiers** (between parameters and `{`, evaluated per call; only on the declaration,
 not at a call: to poll at a call, use the `poll(|| …)` built-in below):
 - `timeout("90s")`: per-request timeout (default 30 s, or `--timeout`).
+- `stream` (0.9+): return after the headers and read the body as it arrives (see above).
 - `poll(until: body.state == "done", every: "1s", within: "60s")`: repeat until the condition
   holds (`until` sees the response like `expect`; can be a closure `|r| r.status == 200`). No
   response counts as "not yet". `expect`/`let`/`undo` run on the final response.

@@ -34,6 +34,7 @@ pub fn build(shared: &Rc<Shared>) -> Engine {
     super::builtins::register(&mut engine, shared);
     super::query::register(&mut engine);
     super::browser::register(&mut engine, shared);
+    super::stream::register(&mut engine, shared);
     let s = shared.clone();
     generators::register(&mut engine, Rc::new(move || s.rng()));
     engine

@@ -18,6 +18,9 @@ pub struct State {
     pub active: u32,
     pub started: u32,
     pub peak: u32,
+    /// `/stream/feed/<key>`: open change feeds, sent to by `/stream/notify/<key>`.
+    pub feeds: HashMap<String, Vec<std::sync::mpsc::Sender<String>>>,
+    pub feeds_open: u32,
 }
 
 pub struct Server {
@@ -35,6 +38,9 @@ pub fn start() -> Server {
         for mut req in server.incoming_requests() {
             let st = st.clone();
             std::thread::spawn(move || {
+                if req.url().starts_with("/stream/") && req.method() == &tiny_http::Method::Get {
+                    return stream(&st, req);
+                }
                 let mut body = String::new();
                 let _ = req.as_reader().read_to_string(&mut body);
                 let (status, value) = handle(&st, &req, &body);
@@ -60,6 +66,95 @@ pub fn start() -> Server {
         base: format!("http://127.0.0.1:{port}"),
         state,
     }
+}
+
+/// Streamed responses, written by hand and flushed per event: tiny_http buffers chunked output,
+/// and doesn't close the connection when its writer is dropped, so the body is chunked by hand.
+/// - `/stream/tokens?n=3&ms=100`: `n` `chat` events `ms` apart, then `complete`, then the end.
+/// - `/stream/lines?n=3&ms=50`: NDJSON lines.
+/// - `/stream/feed/<key>`: never ends; an event `changed` per `POST /stream/notify/<key>`, and a
+///   comment every 50 ms, which also notices a client that went away.
+fn stream(state: &Arc<Mutex<State>>, req: tiny_http::Request) {
+    use std::io::Write;
+    let url = req.url().to_string();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let param = |name: &str, default: u64| {
+        query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    let segments: Vec<String> = path
+        .trim_matches('/')
+        .split('/')
+        .map(String::from)
+        .collect();
+    let content_type = if segments[1] == "lines" {
+        "application/x-ndjson"
+    } else {
+        "text/event-stream"
+    };
+    let mut w = req.into_writer();
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n"
+    );
+    if w.write_all(head.as_bytes())
+        .and_then(|_| w.flush())
+        .is_err()
+    {
+        return;
+    }
+    let mut send = |text: String| {
+        let chunk = format!("{:x}\r\n{text}\r\n", text.len());
+        w.write_all(chunk.as_bytes())
+            .and_then(|_| w.flush())
+            .is_ok()
+    };
+    let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+    match segments[1].as_str() {
+        "tokens" => {
+            let (n, ms) = (param("n", 3), param("ms", 100));
+            for i in 0..n {
+                pause(ms);
+                if !send(format!(
+                    "event: chat\r\ndata: {{\"token\": \"t{i}\"}}\r\n\r\n"
+                )) {
+                    return;
+                }
+            }
+            send(format!("event: complete\nid: {n}\ndata: done\n\n"));
+        }
+        "lines" => {
+            let (n, ms) = (param("n", 3), param("ms", 50));
+            for i in 0..n {
+                pause(ms);
+                if !send(format!("{{\"n\": {i}}}\n")) {
+                    return;
+                }
+            }
+        }
+        "feed" => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            {
+                let mut s = state.lock().unwrap();
+                s.feeds.entry(segments[2].clone()).or_default().push(tx);
+                s.feeds_open += 1;
+            }
+            loop {
+                let text = match rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                    Ok(data) => format!("event: changed\ndata: {data}\n\n"),
+                    Err(_) => ": ping\n\n".to_string(),
+                };
+                if !send(text) {
+                    break;
+                }
+            }
+            state.lock().unwrap().feeds_open -= 1;
+        }
+        _ => {}
+    }
+    let _ = w.write_all(b"0\r\n\r\n").and_then(|_| w.flush());
 }
 
 fn header(req: &tiny_http::Request, name: &str) -> Option<String> {
@@ -150,6 +245,15 @@ fn handle(state: &Mutex<State>, req: &tiny_http::Request, body: &str) -> (u16, O
             }
         }
         ("GET", ["set-cookie", ..]) => (200, Some(json!({"ok": true}))),
+        ("POST", ["stream", "notify", key]) => {
+            let senders = s.feeds.get(*key).cloned().unwrap_or_default();
+            let sent = senders
+                .iter()
+                .filter(|tx| tx.send(body.to_string()).is_ok())
+                .count();
+            (200, Some(json!({"sent": sent})))
+        }
+        ("GET", ["stream-state"]) => (200, Some(json!({"feeds_open": s.feeds_open}))),
         (_, ["echo", ..]) => {
             let headers: serde_json::Map<String, Value> = req
                 .headers()

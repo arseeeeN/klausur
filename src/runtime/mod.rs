@@ -9,6 +9,7 @@ pub mod explain;
 pub mod http;
 pub mod query;
 pub mod request;
+pub mod stream;
 pub mod undo;
 pub mod value;
 

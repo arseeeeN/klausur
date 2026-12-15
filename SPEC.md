@@ -131,8 +131,11 @@ The first line of `connection` selects the protocol by its verb:
 | `GET POST PUT PATCH DELETE HEAD OPTIONS` | HTTP | ✓ |
 | `WS` | WebSocket | *(post-v1)* |
 | `GRPC host Service/Method` | gRPC | *(post-v1)* |
-| `SSE` | server-sent events | *(post-v1)* |
 | `WT` | WebTransport | *(post-v1)* |
+
+Server-sent events run over HTTP, so they have no verb of their own: a `text/event-stream`
+response gets them as `events`, and the `stream` modifier reads them as they arrive (§4.6).
+`SSE` as a verb is a load error that says so.
 
 The lines after the protocol line are headers, `Name: value`, with interpolation.
 
@@ -276,7 +279,68 @@ To scripts, a request is an ordinary function value. Tooling (`run`, the TUI,
 mechanism for requests and `fn`s. See §13 for how the parsing is split between
 klausur and Rhai.
 
-### 4.6 Streaming protocols *(post-v1)*
+### 4.6 Streamed responses
+
+Normally a request returns once the whole response is in. With the `stream` modifier it returns
+as soon as the status and headers are there, and the body is read as it arrives: for server-sent
+events from an LLM chat, a change feed that never ends, NDJSON or other chunked output.
+
+```
+@chatStream(message, jwt = ()) stream timeout("10s") {
+    connection {
+        POST {{base}}/api/chat/stream
+        Authorization: Bearer {{jwt}}
+        Accept: text/event-stream
+    }
+    send { "message": {{message}} }
+    expect status == 200                      // runs as soon as the headers are in
+}
+
+test "the answer streams" {
+    let r = chatStream("What is the vault code?")
+    let first = r.events.next(within: "5s")
+    expect first.event == "config"
+    let done = r.events.wait_for(|e| e.event == "complete", within: "90s")
+    expect r.events.seen().filter(|e| e.event == "chat").len() > 1
+    expect done.at - first.at > 0             // ms since the request was sent
+}
+
+test "saving a page announces the change" {
+    let feed = events(ctx.token)              // a feed that never ends
+    savePage(ctx.token, "/x", "new text")
+    let e = feed.events.wait_for(|e| e.event == "changed", within: "5s")
+    expect e.data.path == "/x"
+    feed.close()
+}
+```
+
+- The response has `status`, `headers`, `duration` (until the headers) and `request` as usual,
+  and instead of `body` a stream: `events` for `text/event-stream`, `lines` for anything else.
+  `expect`, `let` and `undo` in the block see the headers.
+- Items: an event is `#{event, data, id, at}`, a line `#{text, data, at}`. `data` is parsed
+  JSON when it is JSON, otherwise text. `at` is the time since the request was sent, in ms, so
+  the time to the first event or between two can be checked.
+- Reading:
+
+  | On a stream | Does |
+  |---|---|
+  | `next()` | The next item not read yet; `()` once the stream has ended and everything was read |
+  | `wait_for(\|e\| …)` | Read items until one matches, and return it |
+  | `read_all()` | Wait for the end, and return every item |
+  | `seen()` | Every item that arrived so far, right away (read or not) |
+  | `text()` | The body so far, as text |
+  | `ended` | Whether the stream has ended |
+  | `close()` | Close it; `r.close()` on the response does the same |
+
+- `next`, `wait_for` and `read_all` take `within:` (default: the request timeout). When it runs
+  out, the call fails, and the report shows every item with its time.
+- `timeout` covers connecting, sending and waiting for the headers, not the body: a stream may
+  never end. The test's `timeout` and Ctrl-C still end any wait.
+- The connection closes with `close()`, or once nothing refers to the stream any more (at the
+  latest when the test is done), so an endless feed doesn't stay open.
+- `stream` doesn't go with `poll`; to wait for a stream to start, use the `poll(|| …)` built-in.
+
+#### WebSocket *(post-v1)*
 
 For conversational protocols, a call returns an **open handle**. The conversation
 takes place in imperative code:
@@ -529,7 +593,8 @@ These are implemented in Rust on top of the same API:
 
 ### 7.3 Modifiers on requests and functions
 
-Requests take modifiers between their parameters and `{`: `timeout` and `poll`.
+Requests take modifiers between their parameters and `{`: `timeout`, `poll`, and `stream`
+(§4.6).
 
 ```
 @chat(message) timeout("120s") {

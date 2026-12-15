@@ -14,7 +14,6 @@ const HTTP_METHODS: &[&str] = &[
 const FUTURE_VERBS: &[(&str, &str)] = &[
     ("WS", "WebSocket"),
     ("GRPC", "gRPC"),
-    ("SSE", "server-sent events"),
     ("WT", "WebTransport"),
 ];
 const SECTIONS: &[&str] = &["connection", "send", "expect", "let", "undo"];
@@ -811,6 +810,10 @@ impl<'a> Parser<'a> {
             .help("write `{{method}} https://…`, with the method in one interpolation"));
         }
         if verb_template.is_none() && !HTTP_METHODS.contains(&verb) {
+            if verb == "SSE" {
+                return Err(Diag::at(verb_span, "`SSE` isn't a method: server-sent events run over HTTP")
+                    .help("use GET or POST and put `stream` on the request, `@events() stream { … }`, to read them as they arrive; without it, `events` holds them once the response is complete"));
+            }
             if let Some((_, proto)) = FUTURE_VERBS.iter().find(|(v, _)| *v == verb) {
                 return Err(Diag::at(
                     verb_span,

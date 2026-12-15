@@ -1200,6 +1200,151 @@ test "for goes with while" {
 }
 
 #[test]
+fn streamed_responses() {
+    let server = start();
+    let p = project(
+        "stream",
+        r##"
+@tokens(n = 3, ms = 100) stream {
+    connection { GET {{base}}/stream/tokens?n={{n}}&ms={{ms}} }
+    expect status == 200
+}
+@lines(n = 3) stream {
+    connection { GET {{base}}/stream/lines?n={{n}}&ms=20 }
+}
+@feed(key) stream {
+    connection {
+        GET {{base}}/stream/feed/{{key}}
+        Accept: text/event-stream
+    }
+    expect headers["content-type"] == "text/event-stream"
+}
+@notify(key, path) {
+    connection { POST {{base}}/stream/notify/{{key}} }
+    send { "path": {{path}} }
+}
+@streamState() {
+    connection { GET {{base}}/stream-state }
+}
+@slowHeaders() stream timeout("200ms") {
+    connection { GET {{base}}/slow?ms=2000 }
+}
+
+test "events arrive one by one" {
+    let r = tokens()
+    expect r.duration < 100
+    let first = r.events.next(within: "2s")
+    expect first.event == "chat" && first.data.token == "t0"
+    let done = r.events.wait_for(|e| e.event == "complete", within: "2s")
+    expect done.id == "3" && done.data == "done"
+    expect done.at - first.at >= 150
+    expect r.events.seen().filter(|e| e.event == "chat").len() == 3
+    expect r.events.next() == ()
+    expect r.events.ended
+}
+
+test "read_all waits for the end" {
+    let all = tokens(2, 20).events.read_all(within: "2s")
+    expect all.map(|e| e.event) == ["chat", "chat", "complete"]
+}
+
+test "lines" {
+    let r = lines()
+    expect r.lines.read_all().map(|l| l.data.n) == [0, 1, 2]
+    expect r.lines.text() == "{\"n\": 0}\n{\"n\": 1}\n{\"n\": 2}\n"
+    expect r.lines.seen()[0].text == "{\"n\": 0}"
+}
+
+test "an endless feed" {
+    let f = feed("k1")
+    notify("k1", "/x")
+    let e = f.events.wait_for(|e| e.event == "changed", within: "2s")
+    expect e.data.path == "/x"
+    expect !f.events.ended
+    f.close()
+    poll(|| streamState().body.feeds_open, until: |n| n == 0, every: "50ms", within: "2s")
+}
+
+test "a feed closes when the test is done" {
+    feed("k2").events.next(within: "50ms")
+}
+
+test "nothing comes" {
+    feed("k3").events.wait_for(|e| e.event == "changed", within: "200ms")
+}
+
+test "the stream ends without a match" {
+    tokens(1, 10).events.wait_for(|e| e.event == "nope", within: "2s")
+}
+
+test "timeout covers the headers" {
+    slowHeaders()
+}
+
+test "close is for streams" {
+    notify("k4", "/y").close()
+}
+"##,
+    );
+    let out = p.run(&server, &["test"]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    for line in [
+        "✓ events arrive one by one",
+        "✓ read_all waits for the end",
+        "✓ lines",
+        "✓ an endless feed",
+        "no event within 50 ms",
+        "no event that matches within 200 ms (0 events arrived)",
+        "the stream ended without an event that matches",
+        "no response headers within",
+        "`close` is for streamed responses",
+        "4 passed, 5 failed",
+    ] {
+        assert!(out.stdout.contains(line), "missing {line:?}\n{}", out.all());
+    }
+    // Every feed was closed: by `close()`, or when its test ended.
+    let open = || server.state.lock().unwrap().feeds_open;
+    for _ in 0..40 {
+        if open() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(open(), 0, "{}", out.all());
+}
+
+#[test]
+fn stream_load_errors() {
+    let server = start();
+    let p = Project::new("stream-errors");
+    p.file("a.test.kl", "@a() { connection { SSE {{base}}/events } }\n");
+    p.file(
+        "b.test.kl",
+        "@b() stream(true) { connection { GET {{base}}/events } }\n\
+         @c() stream poll(until: status == 200) { connection { GET {{base}}/events } }\n",
+    );
+    for (file, lines) in [
+        (
+            "a.test.kl",
+            &["`SSE` isn't a method: server-sent events run over HTTP"][..],
+        ),
+        (
+            "b.test.kl",
+            &[
+                "`stream` takes no options",
+                "`poll` and `stream` don't go together",
+            ][..],
+        ),
+    ] {
+        let out = p.run(&server, &["test", file]);
+        assert_eq!(out.code, 2, "{}", out.all());
+        for line in lines {
+            assert!(out.stderr.contains(line), "missing {line:?}\n{}", out.all());
+        }
+    }
+}
+
+#[test]
 fn request_modifiers_at_a_call_explain_where_they_go() {
     let server = start();
     let p = Project::new("modifier-at-call");

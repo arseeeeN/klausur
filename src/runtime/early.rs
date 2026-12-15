@@ -7,7 +7,10 @@
 //! rest of the body is dropped) so the response is read as usual. A write that fails is checked
 //! the same way before it counts as an error.
 
+use std::cell::RefCell;
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use ureq::Timeout;
 use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport};
 
@@ -16,6 +19,14 @@ use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTi
 // reset that ends the write also discards the response that arrived meanwhile (on macOS at least).
 // ureq writes at most 128 KB at a time and each check waits a millisecond at most, so a 50 MB
 // upload costs about 0.4 s; a body that fits in one write isn't checked at all.
+
+/// How often a stream's reader thread looks whether the stream was closed.
+const CANCEL_SLICE: std::time::Duration = std::time::Duration::from_millis(100);
+
+thread_local! {
+    /// Set on a stream's reader thread (see `stream`): reads on it end when the flag is set.
+    pub static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
 
 #[derive(Debug, Default)]
 pub struct EarlyResponseConnector;
@@ -102,7 +113,29 @@ impl<T: Transport> Transport for EarlyResponse<T> {
         if std::mem::take(&mut self.unread) && !self.inner.buffers().input().is_empty() {
             return Ok(true);
         }
-        self.inner.await_input(timeout)
+        let Some(cancel) = CANCEL.with(|c| c.borrow().clone()) else {
+            return self.inner.await_input(timeout);
+        };
+        // A stream's reader thread: wait in slices, so closing the stream ends a read that
+        // would otherwise wait for the server's next event, possibly forever.
+        let started = std::time::Instant::now();
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(ureq::Error::Io(std::io::Error::other(
+                    "the stream was closed",
+                )));
+            }
+            let left = timeout.after.saturating_sub(started.elapsed());
+            let slice = left.min(CANCEL_SLICE);
+            let probe = NextTimeout {
+                after: slice.into(),
+                ..timeout
+            };
+            match self.inner.await_input(probe) {
+                Err(ureq::Error::Timeout(_)) if slice < left => continue,
+                other => return other,
+            }
+        }
     }
 
     fn is_open(&mut self) -> bool {

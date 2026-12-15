@@ -203,36 +203,18 @@ fn sorted(ctx: NativeCallContext, args: &mut [&mut Dynamic]) -> R<Array> {
 
 /// Parse a `text/event-stream` body into `#{ event, data, id }` maps. JSON data is parsed.
 pub fn parse_sse(text: &str) -> Array {
-    let mut events = Array::new();
     let text = text.replace("\r\n", "\n");
-    for block in text.split("\n\n") {
-        let mut event = String::from("message");
-        let mut data: Vec<&str> = Vec::new();
-        let mut id = Dynamic::UNIT;
-        for line in block.lines() {
-            if line.starts_with(':') {
-                continue;
-            }
-            let (field, val) = line.split_once(':').unwrap_or((line, ""));
-            let val = val.strip_prefix(' ').unwrap_or(val);
-            match field {
-                "event" => event = val.to_string(),
-                "data" => data.push(val),
-                "id" => id = val.to_string().into(),
-                _ => {}
-            }
-        }
-        if data.is_empty() {
-            continue;
-        }
-        let joined = data.join("\n");
-        let parsed = match serde_json::from_str::<serde_json::Value>(&joined) {
-            Ok(json) => value::from_json(&json),
-            Err(_) => joined.into(),
-        };
-        events.push(map_of([("event", event.into()), ("data", parsed), ("id", id)]).into());
-    }
-    events
+    text.split("\n\n")
+        .filter_map(super::stream::sse_block)
+        .map(|(event, data, id)| {
+            let parsed = match serde_json::from_str::<serde_json::Value>(&data) {
+                Ok(json) => value::from_json(&json),
+                Err(_) => data.into(),
+            };
+            let id = id.map_or(Dynamic::UNIT, Dynamic::from);
+            map_of([("event", event.into()), ("data", parsed), ("id", id)]).into()
+        })
+        .collect()
 }
 
 // --- base64 -------------------------------------------------------------------------------

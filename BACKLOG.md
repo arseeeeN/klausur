@@ -2,98 +2,16 @@
 
 Ideas for what comes next.
 
-## Streaming HTTP responses
+## Streamed responses: what's left
 
-Right now a request returns only after the whole body has arrived; for `text/event-stream`, the
-events are then parsed into `r.events`. Tests can check which events came and in what order, but
-not when. A server that buffers the whole LLM answer and sends it in one go passes the same tests
-as one that sends tokens as they're generated. Seen with a chat endpoint that streams LLM answers.
+The `stream` modifier (SPEC §4.6) covers reading a response as it arrives. Not done yet:
 
-**SSE is a format, not only a GET.** The WHATWG standard defines two things: the
-`text/event-stream` format (`event:`/`data:`/`id:` lines, blank line between events), and the
-`EventSource` browser API, which can only send GET without custom headers and reconnects with
-`Last-Event-ID`. Chat and LLM APIs (OpenAI, Anthropic and others) answer a **POST** with a JSON
-body and a Bearer token with `text/event-stream`, which is valid. Browsers read it with `fetch`
-and a stream reader. So the useful feature is streaming any HTTP response, not an `SSE` verb.
-
-Opt in with a `stream` modifier on the request (reasons below), so existing requests keep their
-meaning:
-
-```
-@chatStream(message, jwt = ()) stream timeout("120s") {
-    connection {
-        POST {{base}}/api/chat/stream
-        Authorization: Bearer {{jwt}}
-        Accept: text/event-stream
-    }
-    send { "message": {{message}} }
-    expect status == 200                      // runs as soon as the headers are in
-}
-
-test "the answer streams" {
-    let r = chatStream("What is the vault code?")
-    let first = r.events.next(within: "5s")  // a stream, see "Streams" below
-    expect first.event == "config"
-    let done = r.events.wait_for(|e| e.event == "complete", within: "90s")
-    expect r.events.seen().filter(|e| e.event == "chat").len() > 1
-    expect done.at - first.at > 0             // ms since the request was sent
-}
-```
-
-- The call returns once the status and headers are there. `expect` and `let` in the block see
-  those; reading the body (`r.body`, `r.text`) waits for the end, so they keep working as before.
-- `r.events` for `text/event-stream`, `r.chunks` or `r.lines` for anything else (NDJSON, plain
-  chunked output). Each item carries `at`, the time since the request was sent, so the time to
-  the first byte or event can be checked.
-- `timeout` covers the time until the headers are in, and every read has its own deadline
-  (`within:`); nothing blocks forever. It can't cover the whole stream: some streams never end
-  (a change feed that stays open while the session is valid), and such a request would then fail
-  by definition, losing the events that did arrive.
-- `r.close()` ends the stream; the connection also closes when the handle goes out of scope, at
-  the latest with the case's undo scope. A read on a closed stream returns what's left, then `()`.
-- The report shows the events with their timestamps, like the response body now.
-- Options in parentheses, like `poll(...)`: `stream(reconnect: true)` for `EventSource`
-  behaviour (reconnecting with `Last-Event-ID`) if a test ever needs it, and maybe
-  `stream(first_within: "5s")` for the most common check, that the first event comes quickly.
-- `WS` (SPEC §4.6) builds on the same stream type for what it receives.
-
-The other typical test: a change feed that never ends. Open it, change something with another
-request, expect the matching event:
-
-```
-@events(token) stream {
-    connection {
-        GET {{base}}/api/events
-        Authorization: Bearer {{token}}
-    }
-    expect status == 200
-}
-
-test "saving a page announces the change" {
-    let feed = events(ctx.token)
-    savePage(ctx.token, "/x", "new text")
-    let e = feed.events.wait_for(|e| e.event == "changed", within: "5s")
-    expect e.data.path == "/x"
-    feed.close()
-}
-```
-
-**Why a modifier:**
-- *Not an `SSE` verb.* The verb in `connection` picks the protocol, and SSE is HTTP: an `SSE`
-  verb would take the method's place, so a streaming POST couldn't be written. The format is
-  already recognised by its `Content-Type`, without one verb per format. Drop `SSE` from the
-  future verbs (SPEC §4.2, `FUTURE_VERBS` in the parser), and have the parser answer `SSE` with
-  "SSE runs over HTTP: use GET or POST with the `stream` modifier". `WS` keeps its verb: after
-  the upgrade it isn't HTTP any more, and both sides send.
-- *Not automatic.* Returning every response after its headers would turn `r.events` from an
-  array into a handle (a Rhai array can't keep filling up while a test reads it), breaking
-  `events.len()` and `events[0]` in existing suites, and reports would have to read bodies to
-  the end that nobody looked at.
-- *Not at the call* (`chatStream(msg, stream: true)`): one request would return two different
-  types, and `stream` would collide with the request's own parameter names.
-- *On the request*, like `timeout`, `poll` and `cookies`: the request says what kind of exchange
-  it is, which matches practice (`@chat` and `@chatStream` are two endpoints anyway), and the
-  language server can tell from the definition that `r.events` is a stream.
+- `stream(reconnect: true)`: `EventSource` behaviour, reconnecting with `Last-Event-ID`, if a
+  test ever needs it.
+- `stream(first_within: "5s")`, for the most common check, that the first event comes quickly;
+  `r.events.next(within: "5s")` does it in a line for now.
+- `r.chunks`: the body in the pieces it arrived in, for output that isn't line-based.
+- `WS` (SPEC §4.6) should build on the same stream type for what it receives.
 
 ## Browser: rich-text editors
 
